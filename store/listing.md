@@ -30,7 +30,10 @@ Start with a 14-day free trial, no card needed. Eureka Pro covers 25 apps, 50 si
 | Purchase history | Yes, through RevenueCat | Yes, to the same ID | No |
 | Crash, speed and log data from your own sites | Yes, for app function | Yes, to a random visitor ID | No |
 | Push token | Only if alerts are turned on | Yes | No |
-| Name, email, location, contacts | No | | |
+| Email address | Only on the website, for sign-in | Yes | No |
+| Name, location, contacts | No | | |
+
+Detailed records are deleted after 90 days. Error titles, totals and notes stay until the user deletes them.
 
 Deletion: Settings, Erase my account. Permissions: notifications only, so no iOS usage strings are needed.
 Encryption: standard HTTPS only (`usesNonExemptEncryption: false`).

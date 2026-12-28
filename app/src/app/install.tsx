@@ -18,7 +18,7 @@ function Steps({ project }: { project: Project }) {
       <Section label="1. Copy this line"><T selectable>{tag}</T></Section>
       <Section label="2. Paste it into your website"><T>Put it near the top of every page, just after the opening head tag. If someone else built your site, send them this line.</T></Section>
       <Section label="3. Test it"><T>Open your website, then open the browser console and run:</T><T selectable>{"setTimeout(() => { throw new Error('Test from me') })"}</T></Section>
-      <T dim>{/localhost|127\.0\.0\.1/.test(API_URL) ? 'Eureka is running on this computer, so only sites on this computer can reach it for now.' : 'Typed text, passwords and cookies are never recorded.'}</T>
+      <T dim>{/localhost|127\.0\.0\.1/.test(API_URL) ? 'Eureka is running on this computer, so only sites on this computer can reach it for now.' : 'Typed text, passwords and cookies are never recorded. Detailed records are deleted after 90 days.'}</T>
     </Screen>
   );
 }

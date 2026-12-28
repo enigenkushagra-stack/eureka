@@ -75,5 +75,5 @@ export type Health = {
   releases: { release: string; share: number; stage: string; sessions: number; sessionRate: number | null }[];
 };
 export type Alert = { id: number; at: number; title: string; body: string; target: string; read: 0 | 1 };
-export type Me = { id: string; /** Paid, or inside the free trial. */
+export type Me = { id: string; email: string | null; /** Paid, or inside the free trial. */
   pro: boolean; paid: boolean; trialUntil: number | null; billing: boolean; quietFrom: number | null; quietTo: number | null; push: boolean };

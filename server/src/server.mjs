@@ -4,9 +4,11 @@ import { readFile } from 'node:fs/promises';
 import http from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { LINK_MINUTES, LINKS_PER_EMAIL, LINKS_PER_IP, cleanEmail, fromOurSite, ipGroup, linkEmail, readCookie, sessionCookie, sessionLife } from './auth.mjs';
 import { runCheck } from './check.mjs';
-import { DAY, parseTarget } from './logic.mjs';
+import { DAY, HOUR, parseTarget } from './logic.mjs';
 import { fillExample } from './example.mjs';
+import { createMailer } from './mail.mjs';
 import { PLANS, TRIAL_DAYS, createPayments } from './payments.mjs';
 import { openStore } from './store.mjs';
 
@@ -115,12 +117,18 @@ async function sendPush(device, { title, body, target }, now) {
   }
 }
 
-export function createApp({ clientIpHeader = '', dbPath = ':memory:', allowPrivate = false, webhookSecret = '', clock = Date.now, devPro = false, webDir = null, stripe = {} } = {}) {
-  const payments = createPayments(stripe);
+export function createApp({ clientIpHeader = '', dbPath = ':memory:', allowPrivate = false, webhookSecret = '', clock = Date.now, devPro = false, webDir = null, stripe = {}, publicUrl = '', devOrigin = '', port = 8787, email = {} } = {}) {
+  const payments = createPayments({ publicUrl, ...stripe });
+  // Links use the configured address, never the request's Host header, which a stranger can choose.
+  const siteUrl = publicUrl || `http://localhost:${port}`;
+  const mailer = createMailer({ local: !publicUrl || /^http:\/\/(localhost|127\.0\.0\.1)(:|$)/.test(publicUrl), ...email });
+  const ourOrigins = [new URL(siteUrl).origin, devOrigin].filter(Boolean);
   const store = openStore(dbPath, { onAlert: (device, alert, now) => void sendPush(device, alert, now) });
   const limitDevice = limiter(120, 60_000);
   const limitCheck = limiter(20, 60_000);
   const limitSignup = limiter(20, 60_000);
+  const limitLinks = limiter(LINKS_PER_IP, HOUR);
+  const limitVerify = limiter(30, 60_000);
   const limitIngest = limiter(1000, 60_000);
   const limitCron = limiter(6, 60_000);
 
@@ -138,7 +146,7 @@ export function createApp({ clientIpHeader = '', dbPath = ':memory:', allowPriva
     return { ...rest, locked: true };
   };
 
-  async function route(req, url) {
+  async function route(req, url, res) {
     const now = clock();
     const parts = url.pathname.split('/').filter(Boolean);
     const [root, ...path] = parts;
@@ -200,6 +208,63 @@ export function createApp({ clientIpHeader = '', dbPath = ':memory:', allowPriva
 
     if (root !== 'v1') throw new HttpError(404, 'Not found.');
 
+    // Everything a browser session touches goes through here: the cookie counts only for our own pages.
+    const cookie = readCookie(req);
+    const ownPage = () => {
+      if (!fromOurSite(req, ourOrigins)) throw new HttpError(403, 'Open Eureka itself to do that.');
+    };
+    const signIn = (deviceId, hasEmail) => {
+      const life = sessionLife(hasEmail);
+      res.setHeader('set-cookie', sessionCookie(req, store.startLogin(deviceId, life, now), life));
+    };
+    const signOut = () => {
+      store.endLogin(cookie);
+      res.setHeader('set-cookie', sessionCookie(req, '', 0));
+    };
+    if (is('POST', 'session')) {
+      ownPage();
+      if (cookie && store.deviceByLogin(cookie, now)) return { ok: true };
+      // Browsers used before cookies existed hold a token. It is traded in once, then stops working.
+      const old = (req.headers.authorization ?? '').replace(/^Bearer /, '');
+      const known = old && store.deviceByToken(old);
+      if (known) store.retireToken(known.id);
+      else limitSignup(ip, now);
+      const account = known || store.createDevice(now);
+      if (!known) store.retireToken(account.id);
+      signIn(account.id, !!account.email);
+      return { ok: true };
+    }
+    if (is('POST', 'auth/link')) {
+      ownPage();
+      const address = cleanEmail((await readJson(req)).email);
+      if (!address) throw new HttpError(422, 'That does not look like an email address.');
+      if (!mailer.ready) throw new HttpError(503, 'Email sign-in is not switched on yet.');
+      limitLinks(ipGroup(ip), now);
+      // Counted for every address alike, so the limit says nothing about who has an account.
+      if (store.linksSince(address, now - HOUR) >= LINKS_PER_EMAIL) throw new HttpError(429, 'Too many links were sent to that address. Wait an hour and try again.');
+      const asker = cookie ? store.deviceByLogin(cookie, now) : null;
+      const secret = store.createLink(address, asker?.id ?? null, now, LINK_MINUTES * 60_000);
+      // The secret sits after the #, which browsers never send to servers or other sites.
+      await mailer.send({ to: address, ...linkEmail(`${siteUrl}/signin#${secret}`) }).catch((error) => {
+        console.error('sign-in email failed:', error.message);
+        throw new HttpError(502, 'The email could not be sent. Try again in a minute.');
+      });
+      return { ok: true };
+    }
+    if (is('POST', 'auth/verify')) {
+      ownPage();
+      limitVerify(ipGroup(ip), now);
+      const { token: secret } = await readJson(req);
+      const browser = cookie ? store.deviceByLogin(cookie, now) : null;
+      const { device: opened, problem } = store.useLink(String(secret ?? ''), browser?.id ?? null, now);
+      if (problem === 'expired') throw new HttpError(410, 'This link has expired or was already used. Ask for a new one.');
+      if (problem === 'elsewhere') throw new HttpError(409, 'Open this link in the browser where you asked for it, so your apps come with you.');
+      if (problem === 'paid') throw new HttpError(409, 'This browser has its own paid plan, so it cannot join that account. Use a different email for this one.');
+      if (cookie) store.endLogin(cookie);
+      signIn(opened, true);
+      return { ok: true };
+    }
+
     if (is('POST', 'devices')) {
       limitSignup(ip, now);
       return store.createDevice(now);
@@ -229,12 +294,26 @@ export function createApp({ clientIpHeader = '', dbPath = ':memory:', allowPriva
     }
 
     const token = (req.headers.authorization ?? '').replace(/^Bearer /, '');
-    const device = token && store.deviceByToken(token);
+    const device = token ? store.deviceByToken(token) : cookie && store.deviceByLogin(cookie, now);
     if (!device) throw new HttpError(401, 'Sign in again.');
+    if (!token && req.method !== 'GET') ownPage();
     limitDevice(device.id, now);
     const pro = hasAccess(device);
 
-    if (is('GET', 'me')) return { id: device.id, pro, paid: isPaid(device), trialUntil: device.trial_until, billing: payments.ready && !!device.stripe_customer, quietFrom: device.quiet_from, quietTo: device.quiet_to, push: !!device.push_token };
+    if (is('POST', 'auth/signout')) {
+      if (!device.email) throw new HttpError(409, 'Add your email first. Without it, signing out would lose this account.');
+      signOut();
+      return { ok: true };
+    }
+    if (is('GET', 'me') && !token) {
+      // A session in use keeps itself alive, at most once a day.
+      const life = sessionLife(!!device.email);
+      if (device.login_until - now < life - DAY) {
+        store.extendLogin(cookie, now + life);
+        res.setHeader('set-cookie', sessionCookie(req, cookie, life));
+      }
+    }
+    if (is('GET', 'me')) return { id: device.id, email: device.email, pro, paid: isPaid(device), trialUntil: device.trial_until, billing: payments.ready && !!device.stripe_customer, quietFrom: device.quiet_from, quietTo: device.quiet_to, push: !!device.push_token };
     if (is('POST', 'trial')) {
       const until = now + TRIAL_DAYS * DAY;
       if (!store.startTrial(device.id, until)) throw new HttpError(409, 'You already used your free trial.');
@@ -262,7 +341,11 @@ export function createApp({ clientIpHeader = '', dbPath = ':memory:', allowPriva
       });
       return { ok: true };
     }
-    if (is('DELETE', 'me')) return void store.deleteDevice(device.id) ?? { ok: true };
+    if (is('DELETE', 'me')) {
+      store.deleteDevice(device.id);
+      if (!token) signOut();
+      return { ok: true };
+    }
     // Lets the paid state be exercised before store keys exist. Off unless started with DEV_PRO=1.
     if (devPro && is('POST', 'dev/pro')) {
       store.setPro(device.id, (await readJson(req)).on ? now + DAY : 0);
@@ -357,7 +440,9 @@ export function createApp({ clientIpHeader = '', dbPath = ':memory:', allowPriva
       }
       res.writeHead(status, {
         'content-type': 'application/json',
-        'access-control-allow-origin': '*',
+        'cache-control': 'no-store',
+        // Only the local development page may use cookies from another address.
+        ...(devOrigin && req.headers.origin === devOrigin ? { 'access-control-allow-origin': devOrigin, 'access-control-allow-credentials': 'true' } : { 'access-control-allow-origin': '*' }),
         'access-control-allow-headers': 'authorization, content-type',
         'access-control-allow-methods': 'GET, POST, PATCH, DELETE',
       });
@@ -372,7 +457,7 @@ export function createApp({ clientIpHeader = '', dbPath = ':memory:', allowPriva
       const url = new URL(req.url, 'http://local');
       const isApi = /^\/(v1|ingest|health)(\/|$)/.test(url.pathname);
       if (webDir && !isApi && req.method === 'GET' && (await sendSite(webDir, url.pathname, res))) return;
-      reply(200, await route(req, url));
+      reply(200, await route(req, url, res));
     } catch (error) {
       if (!(error instanceof HttpError)) console.error(error);
       reply(error.status ?? 500, { error: error.status ? error.message : 'Something broke on our side.', code: error.code });
@@ -414,9 +499,9 @@ export function createApp({ clientIpHeader = '', dbPath = ':memory:', allowPriva
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const { PORT = 8787, HOST = '127.0.0.1', DB_PATH = 'eureka.db', REVENUECAT_WEBHOOK_SECRET = '', CLIENT_IP_HEADER = '', DEV_PRO, PUBLIC_URL = '', STRIPE_SECRET_KEY = '', STRIPE_WEBHOOK_SECRET = '' } = process.env;
+  const { PORT = 8787, HOST = '127.0.0.1', DB_PATH = 'eureka.db', REVENUECAT_WEBHOOK_SECRET = '', CLIENT_IP_HEADER = '', DEV_PRO, PUBLIC_URL = '', EMAIL_URL = '', DEV_ORIGIN = '', STRIPE_SECRET_KEY = '', STRIPE_WEBHOOK_SECRET = '' } = process.env;
   const webDir = fileURLToPath(new URL('../../app/dist', import.meta.url));
-  const app = createApp({ clientIpHeader: CLIENT_IP_HEADER, dbPath: DB_PATH, webhookSecret: REVENUECAT_WEBHOOK_SECRET, devPro: DEV_PRO === '1', webDir, stripe: { secret: STRIPE_SECRET_KEY, webhookSecret: STRIPE_WEBHOOK_SECRET, publicUrl: PUBLIC_URL.replace(/\/$/, '') } });
+  const app = createApp({ clientIpHeader: CLIENT_IP_HEADER, dbPath: DB_PATH, webhookSecret: REVENUECAT_WEBHOOK_SECRET, devPro: DEV_PRO === '1', webDir, stripe: { secret: STRIPE_SECRET_KEY, webhookSecret: STRIPE_WEBHOOK_SECRET }, publicUrl: PUBLIC_URL.replace(/\/$/, ''), port: PORT, email: { url: EMAIL_URL }, devOrigin: DEV_ORIGIN });
   app.server.listen(Number(PORT), HOST, () => console.log(`Eureka server on http://${HOST}:${PORT}`));
   setInterval(() => app.tick().catch(console.error), 5_000);
   setInterval(() => app.store.prune(Date.now()), DAY / 24);

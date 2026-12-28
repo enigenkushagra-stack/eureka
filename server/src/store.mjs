@@ -26,12 +26,18 @@ CREATE TABLE IF NOT EXISTS monitors (id TEXT PRIMARY KEY, device_id TEXT REFEREN
   state TEXT DEFAULT 'waiting', fails INTEGER DEFAULT 0, passes INTEGER DEFAULT 0, next_at INTEGER, started_at INTEGER, paused INTEGER DEFAULT 0, created_at INTEGER);
 CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, monitor_id TEXT REFERENCES monitors ON DELETE CASCADE, at INTEGER, outcome TEXT, ms INTEGER, reason TEXT);
 CREATE INDEX IF NOT EXISTS runs_monitor ON runs (monitor_id, at);
+CREATE TABLE IF NOT EXISTS logins (token_hash TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES devices ON DELETE CASCADE, created_at INTEGER, expires_at INTEGER);
+CREATE INDEX IF NOT EXISTS logins_device ON logins (device_id);
+CREATE TABLE IF NOT EXISTS login_links (token_hash TEXT PRIMARY KEY, email TEXT NOT NULL, device_id TEXT, created_at INTEGER, expires_at INTEGER, used INTEGER DEFAULT 0);
+CREATE INDEX IF NOT EXISTS login_links_email ON login_links (email, created_at);
 CREATE TABLE IF NOT EXISTS alerts (id INTEGER PRIMARY KEY, device_id TEXT REFERENCES devices ON DELETE CASCADE, at INTEGER, title TEXT, body TEXT, target TEXT, read INTEGER DEFAULT 0);
 `;
 
 const id = (n = 12) => randomBytes(n).toString('base64url');
 const hash = (text) => createHash('sha256').update(text).digest('hex');
 const clip = (value, max) => (value == null ? null : String(value).slice(0, max));
+/** Detailed records older than this are deleted. The website and the app state this number too. */
+export const RETENTION_DAYS = 90;
 const LEVELS = ['fatal', 'error', 'warning', 'info', 'debug'];
 
 export function openStore(path, { onAlert = () => {} } = {}) {
@@ -39,9 +45,10 @@ export function openStore(path, { onAlert = () => {} } = {}) {
   db.exec(SCHEMA);
   // Databases made before example apps existed lack this column.
   if (!db.prepare('PRAGMA table_info(projects)').all().some((c) => c.name === 'example')) db.exec('ALTER TABLE projects ADD COLUMN example INTEGER DEFAULT 0');
-  for (const [name, kind] of [['trial_until', 'INTEGER'], ['stripe_customer', 'TEXT']]) {
+  for (const [name, kind] of [['trial_until', 'INTEGER'], ['stripe_customer', 'TEXT'], ['email', 'TEXT']]) {
     if (!db.prepare('PRAGMA table_info(devices)').all().some((c) => c.name === name)) db.exec(`ALTER TABLE devices ADD COLUMN ${name} ${kind}`);
   }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS devices_email ON devices (email)');
   const one = (sql, ...args) => db.prepare(sql).get(...args);
   const all = (sql, ...args) => db.prepare(sql).all(...args);
   const run = (sql, ...args) => db.prepare(sql).run(...args);
@@ -88,7 +95,69 @@ export function openStore(path, { onAlert = () => {} } = {}) {
       run('UPDATE devices SET push_token = ?, quiet_from = ?, quiet_to = ?, tz_offset = ? WHERE id = ?',
         clip(pushToken, 200), quietFrom ?? null, quietTo ?? null, tzOffset ?? 0, deviceId);
     },
-    deleteDevice: (deviceId) => run('DELETE FROM devices WHERE id = ?', deviceId),
+    deleteDevice: (deviceId) => tx(() => {
+      run('DELETE FROM login_links WHERE device_id = ? OR email = (SELECT email FROM devices WHERE id = ?)', deviceId, deviceId);
+      run('DELETE FROM devices WHERE id = ?', deviceId);
+    }),
+
+    /** Browser sessions. Only a hash of the cookie is stored. */
+    startLogin(deviceId, life, now) {
+      const token = id(32);
+      run('INSERT INTO logins (token_hash, device_id, created_at, expires_at) VALUES (?,?,?,?)', hash(token), deviceId, now, now + life);
+      return token;
+    },
+    deviceByLogin: (token, now) => one('SELECT d.*, l.expires_at AS login_until FROM logins l JOIN devices d ON d.id = l.device_id WHERE l.token_hash = ? AND l.expires_at > ?', hash(token), now),
+    extendLogin: (token, until) => run('UPDATE logins SET expires_at = ? WHERE token_hash = ?', until, hash(token)),
+    endLogin: (token) => run('DELETE FROM logins WHERE token_hash = ?', hash(token)),
+    /** Moves an account from a token that page scripts could read to a cookie they cannot. */
+    retireToken: (deviceId) => run('UPDATE devices SET token_hash = NULL WHERE id = ?', deviceId),
+
+    linksSince: (email, since) => one('SELECT COUNT(*) n FROM login_links WHERE email = ? AND created_at > ?', email, since).n,
+    createLink(email, deviceId, now, life) {
+      const token = id(32);
+      run('INSERT INTO login_links (token_hash, email, device_id, created_at, expires_at) VALUES (?,?,?,?,?)', hash(token), email, deviceId, now, now + life);
+      return token;
+    },
+    /**
+     * Uses a link and says which account it opens. browserId is the account of the browser that opened it.
+     * Whoever merely asked for the link gains nothing: only the browser holding both the link and an account can join the two.
+     * Returns { device } or { problem }; a problem leaves the link unused.
+     */
+    useLink: (token, browserId, now) => tx(() => {
+      const link = one('SELECT * FROM login_links WHERE token_hash = ? AND used = 0 AND expires_at > ?', hash(token), now);
+      if (!link) return { problem: 'expired' };
+      const browser = browserId ? one('SELECT * FROM devices WHERE id = ?', browserId) : null;
+      const anonymous = browser && !browser.email ? browser : null;
+      let account = one('SELECT * FROM devices WHERE email = ?', link.email);
+      if (!account) {
+        // Opening the link elsewhere would make a second, empty account and leave the real one behind.
+        const asker = link.device_id && link.device_id !== browserId && one('SELECT * FROM devices WHERE id = ? AND email IS NULL', link.device_id);
+        if (asker && store.holdsSomething(asker)) return { problem: 'elsewhere' };
+      } else if (anonymous && anonymous.pro_until > now) {
+        // A subscription keeps reporting to the account that bought it, so the two cannot be joined safely.
+        return { problem: 'paid' };
+      }
+      run('UPDATE login_links SET used = 1 WHERE email = ?', link.email);
+      if (!account) {
+        account = anonymous ?? { id: store.createDevice(now).id };
+        run('UPDATE devices SET email = ?, token_hash = NULL WHERE id = ?', link.email, account.id);
+        run('DELETE FROM logins WHERE device_id = ?', account.id);
+      } else if (anonymous) {
+        store.merge(anonymous, account);
+      }
+      return { device: account.id };
+    }),
+    /** Whether losing this account would lose anything but the demo. */
+    holdsSomething: (device) => !!(device.trial_until || device.pro_until || device.stripe_customer
+      || one('SELECT 1 FROM projects WHERE device_id = ? AND example = 0 UNION ALL SELECT 1 FROM monitors WHERE device_id = ? LIMIT 1', device.id, device.id)),
+    /** Moves everything from a browser-only account into an email account, then removes the empty one. */
+    merge(from, to) {
+      if (one('SELECT 1 FROM projects WHERE device_id = ? AND example = 1', to.id)) run('DELETE FROM projects WHERE device_id = ? AND example = 1', from.id);
+      for (const table of ['projects', 'monitors', 'checks', 'alerts']) run(`UPDATE ${table} SET device_id = ? WHERE device_id = ?`, to.id, from.id);
+      // The email account's own trial wins, so joining accounts never gives a second one.
+      run('UPDATE devices SET trial_until = COALESCE(trial_until, ?), stripe_customer = COALESCE(stripe_customer, ?) WHERE id = ?', from.trial_until, from.stripe_customer, to.id);
+      run('DELETE FROM devices WHERE id = ?', from.id);
+    },
 
     saveCheck: (deviceId, result) => Number(run('INSERT INTO checks (device_id, at, result) VALUES (?,?,?)', deviceId, result.at, JSON.stringify(result)).lastInsertRowid),
     checks: (deviceId) => all('SELECT id, result FROM checks WHERE device_id = ? ORDER BY at DESC, id DESC LIMIT 100', deviceId).map((r) => ({ id: r.id, ...JSON.parse(r.result) })),
@@ -340,7 +409,9 @@ export function openStore(path, { onAlert = () => {} } = {}) {
 
     alerts: (deviceId) => all('SELECT id, at, title, body, target, read FROM alerts WHERE device_id = ? ORDER BY at DESC, id DESC LIMIT 100', deviceId),
     readAlerts: (deviceId) => run('UPDATE alerts SET read = 1 WHERE device_id = ?', deviceId),
-    prune(now, days = 90) {
+    prune(now, days = RETENTION_DAYS) {
+      run('DELETE FROM logins WHERE expires_at < ?', now);
+      run('DELETE FROM login_links WHERE created_at < ?', now - DAY);
       for (const table of ['events', 'sessions', 'logs', 'spans', 'runs', 'checks', 'alerts']) run(`DELETE FROM ${table} WHERE at < ?`, now - days * DAY);
     },
   };

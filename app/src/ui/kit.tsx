@@ -16,7 +16,7 @@ export function T({ kind = 'body', dim, style, ...rest }: TextProps & { kind?: K
 
 const PLACES = [['/issues', 'Issues'], ['/performance', 'Speed'], ['/logs', 'Logs'], ['/monitors', 'Uptime'], ['/alerts', 'Alerts'], ['/projects', 'Apps'], ['/settings', 'Settings']] as const;
 /** Which menu entry each detail screen belongs to. */
-const HOME: Record<string, string> = { issue: '/issues', watch: '/monitors', check: '/monitors', history: '/monitors', result: '/monitors', share: '/monitors', again: '/monitors', versus: '/monitors', breakdown: '/monitors', install: '/projects', paywall: '/settings' };
+const HOME: Record<string, string> = { issue: '/issues', watch: '/monitors', check: '/monitors', history: '/monitors', result: '/monitors', share: '/monitors', again: '/monitors', versus: '/monitors', breakdown: '/monitors', install: '/projects', paywall: '/settings', signin: '/settings' };
 
 /** Desktop layout starts here. */
 export const useWide = () => useWindowDimensions().width >= 960;

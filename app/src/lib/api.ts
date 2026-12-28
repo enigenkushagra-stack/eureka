@@ -6,10 +6,7 @@ import { Platform } from 'react-native';
 import { API_URL } from './config';
 
 const KEY = 'eureka.token';
-const vault =
-  Platform.OS === 'web'
-    ? { get: () => AsyncStorage.getItem(KEY), set: (v: string) => AsyncStorage.setItem(KEY, v), clear: () => AsyncStorage.removeItem(KEY) }
-    : { get: () => SecureStore.getItemAsync(KEY), set: (v: string) => SecureStore.setItemAsync(KEY, v), clear: () => SecureStore.deleteItemAsync(KEY) };
+const web = Platform.OS === 'web';
 
 export class ApiError extends Error {
   status: number;
@@ -28,6 +25,7 @@ async function send(method: string, path: string, body: unknown, token?: string)
     const res = await fetch(API_URL + path, {
       method,
       signal: stop.signal,
+      credentials: web ? 'include' : 'omit',
       headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
@@ -42,14 +40,24 @@ async function send(method: string, path: string, body: unknown, token?: string)
   }
 }
 
-// One shared sign-up, so parallel first requests cannot create two accounts.
-let pending: Promise<string> | null = null;
-function token() {
+// One shared start, so parallel first requests cannot create two accounts.
+let pending: Promise<string | undefined> | null = null;
+/**
+ * Phones keep a token in the system's secure storage. Browsers get a cookie that page scripts cannot read,
+ * so there is nothing to return for them.
+ */
+function access() {
   pending ??= (async () => {
-    const saved = await vault.get();
+    if (web) {
+      const old = await AsyncStorage.getItem(KEY);
+      await send('POST', '/v1/session', {}, old ?? undefined);
+      if (old) await AsyncStorage.removeItem(KEY);
+      return undefined;
+    }
+    const saved = await SecureStore.getItemAsync(KEY);
     if (saved) return saved;
     const made = await send('POST', '/v1/devices', {});
-    await vault.set(made.token);
+    await SecureStore.setItemAsync(KEY, made.token);
     return made.token as string;
   })().catch((error) => {
     pending = null;
@@ -59,12 +67,22 @@ function token() {
 }
 
 export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
-  return send(method, `/v1${path}`, body, await token());
+  const used = access();
+  const token = await used;
+  try {
+    return await send(method, `/v1${path}`, body, token);
+  } catch (error) {
+    if (!web || !(error instanceof ApiError) || error.status !== 401) throw error;
+    // The session ended, here or in another tab. Start a new one and try once more.
+    if (pending === used) pending = null;
+    await access();
+    return send(method, `/v1${path}`, body);
+  }
 }
 
 export async function eraseAccount() {
   await api('DELETE', '/me');
-  await vault.clear();
+  if (!web) await SecureStore.deleteItemAsync(KEY);
   pending = null;
 }
 

@@ -83,7 +83,7 @@ export default function Paywall() {
       </>
     }>
       <T kind="title" style={{ fontFamily: face.display }}>{fresh ? 'Try all of it, free.' : me.pro ? `${daysLeft(me.trialUntil!)} left to try.` : 'Your free trial has ended.'}</T>
-      <T style={{ maxWidth: 620 }}>{fresh ? 'No card needed. After 14 days, recording stops until you choose a plan. You are never charged by surprise.' : 'Your data is kept. A plan covers 25 apps, 50 watched sites and 50 watched jobs.'}</T>
+      <T style={{ maxWidth: 620 }}>{fresh ? 'No card needed. After 14 days, recording stops until you choose a plan. You are never charged by surprise.' : 'A plan covers 25 apps, 50 watched sites and 50 watched jobs. Detailed records are deleted after 90 days.'}</T>
       <View accessibilityRole="radiogroup" style={{ gap: 12, maxWidth: 620 }}>
         {tiers === null ? <T dim>Loading prices</T> : null}
         {tiers?.length === 0 ? <T>Plans are not available in this build.</T> : null}

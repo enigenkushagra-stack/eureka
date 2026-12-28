@@ -31,11 +31,27 @@ To send real errors without a website, start the free trial, add an app, then ch
 ## Work on the code
 
 ```sh
-cd server && DEV_PRO=1 npm start
+cd server && DEV_PRO=1 DEV_ORIGIN=http://localhost:8081 npm start
 cd app && EXPO_PUBLIC_DEV_PRO=1 npx expo start --web
 ```
 
-`DEV_PRO` turns on test purchases. Never set it on a public server. For a phone, start the server with `HOST=0.0.0.0` and set `EXPO_PUBLIC_API_URL` to your computer's address.
+`DEV_PRO` turns on test purchases, and `DEV_ORIGIN` lets the development page sign in. Never set either on a public server. For a phone, start the server with `HOST=0.0.0.0` and set `EXPO_PUBLIC_API_URL` to your computer's address.
+
+## Email sign-in
+
+People sign in on the website with a one-time link, without a password. Links work once and expire after 15 minutes. An account can start without an email and add one later under Settings, keeping its apps, trial and plan.
+
+On your own computer, links are printed in the server's terminal instead of being emailed. To send real email, set one thing:
+
+```sh
+EMAIL_URL='https://:YOUR_KEY@api.resend.com/emails?from=login@yoursite.com'
+```
+
+It works with [Resend](https://resend.com) or any service that accepts the same format. Set `PUBLIC_URL` too, since links point there. A public site without `EMAIL_URL` refuses to send links rather than print them to its logs.
+
+## How long data is kept
+
+Detailed records (error events, visits, logs, timings, checks and alerts) are deleted after 90 days. Error titles, totals and notes stay until they are deleted by hand. The number is `RETENTION_DAYS` in `server/src/store.mjs`; if you change it, change the website's wording too.
 
 ## Free trial and payments
 

@@ -1,6 +1,6 @@
 import { useGlobalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { ApiError, api } from '@/lib/api';
 import { useProject } from '@/lib/project';
 import type { Project } from '@/lib/types';
@@ -59,7 +59,7 @@ function Welcome() {
   });
   if (demo && !note) return <Waiting error={null} retry={example} />;
   return (
-    <Screen stacked back={false} footer={<><Primary label="Show me an example" busy={busy} onPress={example} /><Quiet label="Connect my own app" onPress={() => router.push('/projects')} /></>}>
+    <Screen stacked back={false} footer={<><Primary label="Show me an example" busy={busy} onPress={example} /><Quiet label="Connect my own app" onPress={() => router.push('/projects')} />{Platform.OS === 'web' ? <Quiet label="Sign in" onPress={() => router.push('/signin')} /> : null}</>}>
       <T kind="title" style={wide ? { fontSize: 72, lineHeight: 84, letterSpacing: -1, maxWidth: 1040, fontFamily: face.display } : { fontSize: 38, lineHeight: 48, letterSpacing: -0.5, fontFamily: face.display }}>See what is breaking in your app.</T>
       <T style={{ maxWidth: 620, fontSize: 18, lineHeight: 28 }}>When your website or app hits an error, Eureka records it: what broke, where in the code, how many people it hit, and what they did just before.</T>
       {note ? <T accessibilityLiveRegion="polite">{note}</T> : null}
@@ -81,7 +81,7 @@ function Locked({ project, ended }: { project: Project; ended: boolean }) {
   return (
     <Screen stacked back={false} footer={<><Primary label={ended ? 'See plans' : 'Start free trial'} onPress={() => router.push('/paywall')} /><Quiet label="Switch app" onPress={() => router.push('/projects')} /></>}>
       <T kind="title">{ended ? 'Your free trial has ended.' : `${project.name} is waiting.`}</T>
-      <T style={{ maxWidth: 620 }}>{ended ? `Everything recorded for ${project.name} is kept. New errors are not being recorded. Choose a plan to carry on.` : 'Start your free trial to see its errors and record new ones.'}</T>
+      <T style={{ maxWidth: 620 }}>{ended ? `New errors in ${project.name} are not being recorded. Choose a plan to carry on. Detailed records are deleted after 90 days.` : 'Start your free trial to see its errors and record new ones.'}</T>
     </Screen>
   );
 }
