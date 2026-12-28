@@ -1,37 +1,103 @@
 # Eureka
 
-See what broke in your app, and why. Eureka records every error in your website: what broke, where it is in the code, how many people it hit and what they did just before. It also tracks speed, logs and uptime.
+Eureka tells you what broke in your website, who it hit and why. Add one line to a page and it records each error with its place in the code, the number of people affected and what they did just before. It also tracks page speed, logs, uptime and scheduled jobs.
 
-![The Eureka home page](docs/home.png)
+It is for people who run a website without a team watching it: solo developers, freelancers, and small shops. Common errors are explained in plain words.
+
+**Status:** a working project that runs on your own computer. It is not hosted anywhere yet and has no customers. See [what works and what is not finished](#what-works-and-what-is-not-finished).
+
+![The Eureka home page, with the headline "Something broke."](docs/home.png)
 
 | Everything to fix, in one list | One error, explained |
 |---|---|
-| ![List of errors](docs/issues.png) | ![One error in detail](app/public/home/issue.png) |
+| ![List of errors with counts and a 24-hour chart](docs/issues.png) | ![One error with its history and the steps before it](app/public/home/issue.png) |
 
-## Try it in two minutes
+| Slow pages and requests | A one-off website check |
+|---|---|
+| ![Page and request times](app/public/home/speed.png) | ![A website answering in 130 milliseconds](app/public/home/uptime.png) |
 
-You need [Node.js](https://nodejs.org) 24 or newer.
+The screenshots show the built-in demo, which uses made-up data, and a check of example.com.
+
+## Run it
+
+You need [Git](https://git-scm.com) and [Node.js](https://nodejs.org) 24 or newer. No accounts, keys or database setup are needed.
 
 ```sh
-cd app && npm install && npm run build:web
-cd ../server && npm start
+git clone https://github.com/enigenkushagra-stack/eureka.git
+cd eureka/app
+npm install
+npm run build:web
+cd ../server
+npm start
 ```
 
-Open http://localhost:8787. Catch the bugs on the home page, break the pretend shop, or press **Open the live demo**.
-To send real errors without a website, start the free trial, add an app, then choose the practice shop.
+Open http://localhost:8787. If that port is taken, use `PORT=8899 npm start` and open that port instead.
 
-## What is inside
+Things to try:
 
-- `app/` Expo app for iOS, Android and web
-- `server/` Node 24+ server, no dependencies, SQLite storage
-- `sdk/eureka.js` browser reporter for errors, steps, speed and logs, served at `/sdk.js`
-- `app/public/home/` home page with the interactive demo
-- `store/` App Store and Google Play material
+1. Break the pretend shop on the home page and watch the errors appear.
+2. Press **Open the live demo** to explore the app with made-up data.
+3. Start the free trial, add an app, then choose the practice shop to send real errors. No card is needed.
+
+## How it is built
+
+```mermaid
+flowchart LR
+  site["Your website + sdk/eureka.js"] -->|errors, visits, timings, logs| server["Node.js server"]
+  other["Any language, over HTTP"] --> server
+  server <--> db[("SQLite file")]
+  server -->|uptime checks| web["Websites you watch"]
+  app["Expo app: web, iOS, Android"] <-->|JSON API| server
+```
+
+| Folder | What it holds |
+|---|---|
+| `sdk/eureka.js` | Browser reporter in plain JavaScript, served at `/sdk.js` |
+| `server/` | API, error grouping, uptime checks and job monitoring. Node.js built-in modules only, with no npm dependencies. Data is kept in SQLite |
+| `app/` | One Expo and React Native app in TypeScript for web, iOS and Android |
+| `app/public/home/` | Home page with the interactive shop, in plain HTML, CSS and JavaScript |
+| `store/` | Draft App Store and Google Play text and screenshots |
+
+Some decisions worth a look:
+
+- **Uptime checks refuse private addresses** and connect to the exact address that was checked, so they cannot be used to reach the server's own network (`server/src/check.mjs`).
+- **Sign-in uses one-time links**. The server stores only hashes of links and session cookies, and page scripts cannot read the cookie (`server/src/auth.mjs`, `server/src/store.mjs`).
+- **The reporter does not record typed text, query strings, request bodies, headers or cookies.** It does record console warnings and errors, so a site should not print private data there (`sdk/eureka.js`).
+
+## What works and what is not finished
+
+**Works on a local computer**
+
+- Recording, grouping, searching, fixing and hiding errors, with the steps that led to each one
+- Page and request speed, logs, uptime checks, scheduled-job monitoring and in-app alerts
+- The live demo, the practice shop and the 14-day trial
+- Email sign-in, with links printed in the server's terminal
+- 47 automated tests: 43 for the server and 4 for the app
+
+**Not finished**
+
+- There is no public website yet. The `Dockerfile` has not been tried on a real host.
+- Real email delivery is written but has not been tested with a live email service.
+- Card payments through Stripe have only been tested against a stand-in, never with a real Stripe account. They stay off until keys are set.
+- The iPhone and Android apps have not been released or tested on real phones. Phone purchases and push alerts still need store and Expo accounts.
+- The terms and privacy pages do not exist yet, and their links point to placeholder addresses.
+- Clearing the browser's data allows a second free trial.
+- Stack traces are shown as the browser reports them. Source maps are not supported, so minified code stays hard to read.
+- Each account belongs to one person. There are no teams.
+
+## Built with Claude Code
+
+I built Eureka with help from [Claude Code](https://claude.com/claude-code), Anthropic's AI coding tool. Commits it helped write name Claude as a co-author.
 
 ## Work on the code
 
+Run these in two terminals, both starting from the main folder:
+
 ```sh
 cd server && DEV_PRO=1 DEV_ORIGIN=http://localhost:8081 npm start
+```
+
+```sh
 cd app && EXPO_PUBLIC_DEV_PRO=1 npx expo start --web
 ```
 
@@ -73,9 +139,11 @@ One server hosts the home page, the app, the API and the reporter. Deploy the `D
 
 ## Test it
 
+From the main folder, after `npm install` in `app/`:
+
 ```sh
-cd server && npm test
-cd app && npm test && npm run typecheck
+(cd server && npm test)
+(cd app && npm test && npm run typecheck)
 ```
 
 ## Send errors from any language
