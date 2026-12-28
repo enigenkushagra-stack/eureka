@@ -1,0 +1,27 @@
+{
+  "expo": {
+    "name": "Eureka",
+    "slug": "eureka",
+    "scheme": "eureka",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#1B1229",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.example.eureka",
+      "config": { "usesNonExemptEncryption": false }
+    },
+    "android": {
+      "package": "com.example.eureka",
+      "adaptiveIcon": {
+        "backgroundColor": "#1B1229",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      }
+    },
+    "web": { "favicon": "./assets/favicon.png", "bundler": "metro", "output": "single", "lang": "en", "themeColor": "#1B1229", "description": "See every error in your app, who it hit and what they did just before." },
+    "plugins": ["expo-router", "expo-font", "expo-sharing", "expo-status-bar", "expo-secure-store", "expo-notifications"]
+  }
+}

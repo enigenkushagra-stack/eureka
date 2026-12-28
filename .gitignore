@@ -1,0 +1,8 @@
+node_modules/
+.DS_Store
+.env*
+*.db
+*.db-*
+.claude/
+# Private planning notes and reference screenshots. Never published.
+research/

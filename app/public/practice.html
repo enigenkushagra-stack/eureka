@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Practice shop</title>
+<style>
+  body { margin: 0; background: #EFEDF3; color: #15101F; font: 18px/1.5 system-ui, sans-serif; }
+  main { max-width: 640px; margin: 0 auto; padding: 48px 24px; }
+  h1 { font-size: 48px; line-height: 1.1; margin: 0 0 16px; }
+  button { display: block; width: 100%; min-height: 56px; margin: 0 0 8px; padding: 12px 16px; border: 3px solid #000; border-radius: 12px; background: none; color: inherit; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+  button:hover { background: #15101F; color: #EFEDF3; }
+  #said { min-height: 56px; margin: 24px 0; font-weight: 600; }
+</style>
+<script>
+  // Loads the reporter the way a real site would, with the key of the app being tested.
+  var key = new URLSearchParams(location.search).get('key');
+  if (/^[\w-]+$/.test(key || '')) {
+    var tag = document.createElement('script');
+    tag.src = '/sdk.js';
+    tag.setAttribute('data-key', key);
+    tag.setAttribute('data-release', '1.0');
+    document.head.appendChild(tag);
+  }
+</script>
+</head>
+<body>
+<main>
+  <h1>Practice shop</h1>
+  <p>This pretend shop is broken on purpose. Press a button, then go back to the Eureka tab and press Refresh.</p>
+  <button id="jacket">Add blue jacket to cart</button>
+  <button id="pay">Pay now</button>
+  <button id="date">Show delivery date</button>
+  <button id="search">Search the shop</button>
+  <p id="said" role="status"></p>
+</main>
+<script>
+  var say = function (text) { document.getElementById('said').textContent = text; };
+  var on = function (id, work) { document.getElementById(id).addEventListener('click', work); };
+  if (!window.URLSearchParams || !/^[\w-]+$/.test(key || '')) say('Open this page from Eureka: Apps, How to connect, Try the practice shop.');
+  on('jacket', function () { say('Added. This one works, so no error is sent.'); });
+  on('pay', function showTotal() {
+    say('This broke. Look in Eureka.');
+    var cart;
+    return cart.total;
+  });
+  on('date', function formatDelivery() {
+    say('This broke. Look in Eureka.');
+    return new Date('next Tuesday-ish').toISOString();
+  });
+  on('search', async function searchShop() {
+    say('Searching...');
+    var answer = await fetch('/practice-search.json');
+    say('This broke. Look in Eureka.');
+    throw new Error('Search answered ' + answer.status + ' instead of results');
+  });
+</script>
+</body>
+</html>
